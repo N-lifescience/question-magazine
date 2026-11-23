@@ -74,8 +74,10 @@
   function isSources(line) { return /^(?:#{1,3}\s*)?(?:\[출처\]|출처\s*[:：]?|참고 자료\s*[:：]?)\s*$/.test(undecorate(line)); }
   function isNote(line) { return /^\[취재 노트\]\s*$/.test(undecorate(line)); }
   function isSpecial(line) {
-    return /^(?:#{1,3}\s+|>\s*|\[상자\]|\[쉽게 보기\])/.test(undecorate(line)) || isNote(line) || isSources(line) || !!figureLine(line);
+    return /^(?:#{1,3}\s+|>\s*|\[상자\]|\[쉽게 보기\])/.test(undecorate(line)) || isNote(line) || isSources(line) || !!figureLine(line) || !!mathLine(line);
   }
+  // 한 줄 수식: 줄 전체가 $$ … $$ 이다(KaTeX로 그린다).
+  function mathLine(line) { var match = String(line).trim().match(/^\$\$([\s\S]+?)\$\$$/); return match && match[1].trim() ? match[1].trim() : null; }
   function parseArticle(text) {
     var article = { kind: 'article', section: '', title: '', subtitle: '', author: '', hero: null,
       authorNote: '', blocks: [], notes: [], sources: [] };
@@ -104,6 +106,8 @@
         box = { type: 'box', title: undecorate(line).replace(/^\[상자\]\s*/, ''), lines: [] };
         article.blocks.push(box); mode = 'box'; header = false; return;
       }
+      var tex = mathLine(line);
+      if (tex) { mode = ''; box = null; header = false; article.blocks.push({ type: 'math', tex: tex }); return; }
       var kv = keyValue(line), key = kv && Object.prototype.hasOwnProperty.call(ARTICLE_KEYS, kv.key) ? ARTICLE_KEYS[kv.key] : null;
       // A late metadata line fills a missing field without becoming prose or a
       // source. Existing fields win once the body has started.
@@ -247,8 +251,17 @@
     return figures;
   }
   function hasArticleImages(article) { return pieceFigures(article).some(function (entry) { return !!safeImageURL(entry.model.src); }); }
+  // KaTeX가 있으면 수식으로, 없으면(오프라인 등) 원문 그대로 보인다.
+  function renderTex(node, tex, display) {
+    var katex = typeof window !== 'undefined' && window.katex;
+    if (katex) {
+      try { katex.render(tex, node, { throwOnError: false, displayMode: !!display, trust: false, strict: 'ignore' }); return node; }
+      catch (error) { clear(node); }
+    }
+    node.textContent = display ? '$$' + tex + '$$' : '\\(' + tex + '\\)'; return node;
+  }
   function inline(node, value, citations) {
-    var pattern = citations === false ? /(?:https:\/\/|www\.)[^\s<>]+/gi : /\[(\d+)\]/g;
+    var pattern = citations === false ? /(?:https:\/\/|www\.)[^\s<>]+/gi : /\\\((.+?)\\\)|\[(\d+)\]/g;
     var last = 0, match;
     while ((match = pattern.exec(value))) {
       node.appendChild(document.createTextNode(value.slice(last, match.index)));
@@ -257,13 +270,17 @@
         var link = element('a', '', label.length > 38 ? label.slice(0, 36).join('') + '…' : label.join(''));
         link.href = /^www\./i.test(address) ? 'https://' + address : address;
         link.title = address; link.rel = 'noreferrer'; node.appendChild(link);
-      } else { var sup = element('sup', 'qm-reference', match[1]); sup.setAttribute('aria-label', '출처 ' + match[1]); node.appendChild(sup); }
+      } else if (match[1] !== undefined) { node.appendChild(renderTex(element('span', 'qm-tex'), match[1], false)); }
+      else { var sup = element('sup', 'qm-reference', match[2]); sup.setAttribute('aria-label', '출처 ' + match[2]); node.appendChild(sup); }
       last = pattern.lastIndex;
     }
     node.appendChild(document.createTextNode(value.slice(last)));
   }
 
   var CSS = `
+    .qm-math { margin:2.4mm 0 3mm; text-align:center; break-inside:avoid; overflow:hidden; font-size:10pt; }
+    .qm-math .katex-display { margin:0; }
+    .qm-tex .katex { font-size:1.02em; }
     :root { --qm-width:210mm; --qm-height:297mm; --qm-bleed:0mm; }
     * { box-sizing:border-box; }
     body.qm-app { margin:0; color:#222820; background:#e7e8e5; font-family:'Pretendard Variable',Pretendard,sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
@@ -409,6 +426,28 @@
         link.addEventListener('load', resolve, { once: true }); link.addEventListener('error', resolve, { once: true }); document.head.appendChild(link);
       });
     }));
+  }
+  // 수식이 있는 잡지만 KaTeX(글꼴 포함)를 불러온다. 실패하면 수식 원문을 글자로 둔다.
+  var KATEX = 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/';
+  function hasMath() {
+    return state.pieces.some(function (piece) {
+      return (piece.blocks || []).some(function (block) {
+        return block.type === 'math' || /\\\(.+?\\\)/.test(block.text || '') || (block.lines || []).some(function (line) { return /\\\(.+?\\\)/.test(line.text); });
+      });
+    });
+  }
+  function loadKatex() {
+    if (window.katex || !hasMath()) return Promise.resolve();
+    if (!state.katex) state.katex = Promise.all([
+      new Promise(function (resolve) { var link = element('link'); link.rel = 'stylesheet'; link.href = KATEX + 'katex.min.css'; link.onload = link.onerror = resolve; document.head.appendChild(link); }),
+      new Promise(function (resolve) { var script = element('script'); script.src = KATEX + 'katex.min.js'; script.onload = script.onerror = resolve; document.head.appendChild(script); setTimeout(resolve, 10000); })
+    ]).then(function () {
+      if (!document.fonts) return;
+      return Promise.all(['KaTeX_Main', 'KaTeX_Math', 'KaTeX_Size1', 'KaTeX_Size2'].map(function (face) {
+        return document.fonts.load((face === 'KaTeX_Math' ? 'italic ' : '') + '16px ' + face, 'AMDtvρ()=+').catch(function () {});
+      }));
+    });
+    return state.katex;
   }
   function tint(color) { return 'rgb(' + [1, 3, 5].map(function (i) { return Math.round(parseInt(color.slice(i, i + 2), 16) * .08 + 255 * .92); }).join(',') + ')'; }
   function applyColor(node, color) { node.style.setProperty('--qm-color', color); node.style.setProperty('--qm-tint', tint(color)); }
@@ -588,6 +627,7 @@
   function blockNode(block) {
     var node;
     if (block.type === 'figure') return figureNode(block, false);
+    if (block.type === 'math') return renderTex(element('div', 'qm-math'), block.tex, true);
     if (block.type === 'heading') return element('h3', 'qm-heading', block.text);
     if (block.type === 'box' || block.type === 'notes') {
       node = element('aside', 'qm-box'); node.appendChild(element('h3', '', block.title));
@@ -698,7 +738,8 @@
   }
   function splitParagraph(block, columns, pendingHeading) {
     // Keep exact separators: concatenating fragments reconstructs the original.
-    var words = block.text.match(/\S+\s*/g) || [block.text];
+    // 인라인 수식 \( … \) 안의 빈칸에서는 자르지 않는다.
+    var words = block.text.match(/(?:\\\(.*?\\\)|\S)+\s*/g) || [block.text];
     var low = 0, high = words.length, best = 0;
     while (low <= high) {
       var mid = Math.floor((low + high) / 2);
@@ -930,6 +971,7 @@
     // Wait after the font links are installed. Explicit loads also cover text
     // whose face has not yet been used by a previous render.
     await state.fontStyles;
+    await loadKatex();
     if (document.fonts) {
       var glyphs = '질문 잡지 이번 호 질문 쉽게 보기 ①②③④ 차례 이어서 계속 기자의 말 출처 취재 노트 독자 질문함 메모 질문을 모은 사람들 사람과 사회의 물음표 몸과 자연의 물음표 그 밖의 질문 AI 사용 원칙 이 잡지는 마주온 에이전트 질문을 학교 잡지로 함께 만들었습니다. 글 그림 AI 생성 익명 제목 없는 기사 기자가 남긴 질문 여러분의 생각은? 독자 질문함에 적어 주세요. 다음 호에서 함께 살펴볼 질문을 적어 주세요. 일상에서 궁금했던 일도 좋습니다. 그림 파일이나 다른 탭의 그림을 여기에 끌어다 놓으세요. 눌러서 골라도 됩니다. 그림을 불러오고 있습니다. 컷 PART 1 PART 2' + DEFAULT_RULES.join('') + state.pieces.map(function (piece) {
         return [piece.title, piece.name, piece.section, piece.subtitle, piece.author, piece.authorNote, piece.tagline, piece.question, piece.english, piece.issue, piece.school, piece.date, piece.hero && piece.hero.caption]
@@ -1128,6 +1170,7 @@
     if (piece.blocks.length && piece.blocks[0].type === 'figure') lines.push('[문단]');
     piece.blocks.forEach(function (block) {
       if (block.type === 'figure') lines.push(picture(block));
+      else if (block.type === 'math') lines.push('$$' + block.tex + '$$');
       else if (block.type === 'easy') { lines.push('[쉽게 보기] ' + block.title); block.panels.forEach(function (panel) { lines.push(picture(panel)); }); lines.push(''); }
       else if (block.type === 'box') { lines.push('[상자] ' + block.title); block.lines.forEach(function (line) { lines.push((line.bullet ? '- ' : '') + '[문단] ' + line.text); }); lines.push(''); }
       // An unknown label is stripped LAST by cleanText. It shields canonical
@@ -1157,6 +1200,7 @@
     var lastParagraph = -1;
     piece.blocks.forEach(function (block) {
       if (block.type === 'figure') lines.push(picture(block));
+      else if (block.type === 'math') lines.push('$$' + block.tex + '$$');
       // 덩어리 뒤 빈 줄: 없으면 다음 그림 줄이 쉽게 보기의 넷째 컷으로 붙는다.
       else if (block.type === 'easy') { lines.push('[쉽게 보기] ' + block.title); block.panels.forEach(function (panel) { lines.push(picture(panel)); }); lines.push(''); }
       else if (block.type === 'box') { lines.push('[상자] ' + block.title); block.lines.forEach(function (line) { lines.push((line.bullet ? '- ' : '') + line.text); }); lines.push(''); }

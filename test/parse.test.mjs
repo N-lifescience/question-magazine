@@ -873,4 +873,29 @@ test('AI에게 보낼 말: 기사마다 [지금 기사 글], 끝에 고칠 곳',
   ex.state.pieces = [];
 });
 
+test('수식: $$ 한 줄은 수식 덩어리, \\( \\)는 문단 안에 그대로', () => {
+  const a = parseArticle('꼭지: 선생님의 질문\n제목: 비\n넓이가 \\(A_t\\)인 기둥이다.\n$$M = \\rho D\\left(A_f + A_t\\frac{v_r}{v}\\right)$$\n## 다음\n[상자] 식\n- 하나\n$$x^2$$\n끝 문단');
+  assert.equal(a.blocks[0].type, 'paragraph');
+  assert.equal(a.blocks[0].text, '넓이가 \\(A_t\\)인 기둥이다.');
+  assert.deepEqual(a.blocks[1], { type: 'math', tex: 'M = \\rho D\\left(A_f + A_t\\frac{v_r}{v}\\right)' });
+  const box = a.blocks.find(b => b.type === 'box');
+  assert.equal(box.lines.length, 1, '$$ 줄이 상자를 끝낸다');
+  assert.deepEqual(a.blocks[a.blocks.length - 2], { type: 'math', tex: 'x^2' });
+  assert.equal(a.blocks[a.blocks.length - 1].text, '끝 문단');
+});
+test('수식: 저장과 AI에게 보낼 말에서 $$ 줄로 돌아와 다시 읽힌다', () => {
+  const ex = sandbox.module.exports;
+  const a = parseArticle('꼭지: 선생님의 질문\n제목: 비\n기자: 정\n질량은 \\(\\rho A_t v_r\\)다.\n$$M_{\\text{위}} = \\rho A_t v_r t$$');
+  for (const text of [serialize(a), ex.agentText(a)]) {
+    assert.ok(text.includes('$$M_{\\text{위}} = \\rho A_t v_r t$$'));
+    const b = parseArticle(text);
+    assert.deepEqual(b.blocks.map(x => x.type), ['paragraph', 'math']);
+    assert.equal(b.blocks[0].text, '질량은 \\(\\rho A_t v_r\\)다.');
+  }
+});
+test('수식: $$가 줄 가운데 있거나 비면 수식이 아니다', () => {
+  assert.equal(body('값은 $$5$$이다').blocks[0].type, 'paragraph');
+  assert.equal(body('$$ $$').blocks.length ? body('$$ $$').blocks[0].type : 'none', 'paragraph');
+});
+
 console.log(`\n${passed}개 시험 통과`);
