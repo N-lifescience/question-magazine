@@ -9,7 +9,7 @@ const { parseArticle, parseCover, ready, imagesReady } = require('../magazine.js
 // public API stays unchanged; this exercises the real save/reload grammar.
 const source = readFileSync(new URL('../magazine.js', import.meta.url), 'utf8');
 const sandbox = { module: { exports: {} }, URL };
-const helpers = ['serialize', 'readPieces', 'droppedImageURL', 'pieceFigures', 'hasArticleImages', 'coverQuestions', 'articleQuestion', 'addArticleQuestion', 'state', 'prepareImages', 'shrinkImage', 'replaceFigure', 'unsavedImages', 'hasUnsavedImages', 'inline', 'fillRatio', 'renderArticle', 'renderCover', 'renderAuthorNotes', 'agentText', 'copyText'];
+const helpers = ['serialize', 'readPieces', 'droppedImageURL', 'pieceFigures', 'hasArticleImages', 'coverQuestions', 'articleQuestion', 'addArticleQuestion', 'state', 'prepareImages', 'shrinkImage', 'replaceFigure', 'unsavedImages', 'hasUnsavedImages', 'inline', 'fillRatio', 'renderArticle', 'renderCover', 'renderAuthorNotes', 'agentText', 'copyText', 'orderedArticles', 'bodyPlan', 'partLabel', 'renderBack', 'renderContents'];
 const expose = helpers.map(name => '  api.' + name + ' = ' + name + ';').join('\n') + '\n  api.setSurface = function (surface) { stage = surface; };';
 runInNewContext(source.replace('  return api;\n}));', expose + '\n  return api;\n}));'), sandbox);
 const serialize = sandbox.module.exports.serialize;
@@ -423,21 +423,26 @@ class TextElement {
 sandbox.document = { createElement: tag => new TextElement(tag), createTextNode: text => ({ textContent: text }) };
 sandbox.getComputedStyle = () => ({ marginBottom: '0px' });
 
-test('출처 주소는 접두어를 떼고 38자를 넘으면 36자와 …로 표시하며 전체 링크와 title을 남긴다', () => {
+test('1.2.0: 출처 주소는 https://만 떼고 길어도 줄이지 않으며(인쇄본에서 쳐서 열 수 있게) 전체 링크와 title을 남긴다', () => {
   const inline = sandbox.module.exports.inline;
   for (const length of [38, 39, 80]) {
-    const label = 'example.org/' + '가'.repeat(length - 12), address = 'https://www.' + label;
+    const label = 'www.example.org/' + '가'.repeat(length - 16), address = 'https://' + label;
     const node = new TextElement('li'); inline(node, '자료, ' + address, false);
     const link = node.querySelector('a');
-    assert.equal(link.textContent, length > 38 ? [...label].slice(0, 36).join('') + '…' : label);
+    assert.equal(link.textContent, label);
+    assert.ok(!link.textContent.includes('…'));
     assert.equal(link.href, address); assert.equal(link.title, address);
   }
+  // 시험 보고에서 잘렸던 주소
+  const node = new TextElement('li');
+  inline(node, '사이언스타임즈, 「비 오는 날 지렁이가 땅 위로 나오는 까닭」, 2022, https://www.example.org/sciencetimes/earthworm-rain', false);
+  assert.equal(node.querySelector('a').textContent, 'www.example.org/sciencetimes/earthworm-rain');
 });
 
 test('출처의 www 주소도 HTTPS 링크로 열고 사용자 HTML 같은 글은 텍스트로 둔다', () => {
   const node = new TextElement('li'), text = '<img src=x onerror=alert(1)> 자료 ';
   sandbox.module.exports.inline(node, text + 'www.example.org/a https://example.org/b', false);
-  assert.equal(node.textContent, text + 'example.org/a example.org/b');
+  assert.equal(node.textContent, text + 'www.example.org/a example.org/b');
   assert.equal(node.querySelectorAll('img').length, 0);
   assert.equal(node.querySelectorAll('a')[0].href, 'https://www.example.org/a');
   assert.equal(node.querySelectorAll('a')[0].title, 'www.example.org/a');
@@ -896,6 +901,144 @@ test('수식: 저장과 AI에게 보낼 말에서 $$ 줄로 돌아와 다시 읽
 test('수식: $$가 줄 가운데 있거나 비면 수식이 아니다', () => {
   assert.equal(body('값은 $$5$$이다').blocks[0].type, 'paragraph');
   assert.equal(body('$$ $$').blocks.length ? body('$$ $$').blocks[0].type : 'none', 'paragraph');
+});
+
+// 1.2.0: 꼭지 차례, 맺음말, setBleed, audit().noSource
+// 앞 시험이 document를 canvas 전용으로 바꿨으므로, 쪽을 만드는 시험은 글자 DOM으로 잠시 되돌린다.
+const textDocument = { createElement: tag => new TextElement(tag), createTextNode: text => ({ textContent: text }) };
+function withTextDOM(fn) { const saved = sandbox.document; sandbox.document = textDocument; try { fn(); } finally { sandbox.document = saved; } }
+test('1.2.0: 표지의 꼭지 차례는 쉼표(반각, 전각, 、)로 나누고 줄을 이어 붙이며 같은 꼭지는 한 번만', () => {
+  const c = parseCover('잡지: 물음\n꼭지 차례: 여는 글, 학교에게 묻다，사회과학、 자연과학\n꼭지 차례: 자연과학, 독자에게 묻다\n꼭지 이름: 학교에게 묻다 = 하나, 학교에게 묻다');
+  assert.deepEqual(c.sectionOrder, ['여는 글', '학교에게 묻다', '사회과학', '자연과학', '독자에게 묻다']);
+  assert.equal(c.sectionNames['학교에게 묻다'], '하나, 학교에게 묻다');
+  const plain = parseCover('잡지: 물음');
+  assert.deepEqual(plain.sectionOrder, []); assert.equal(plain.closing, '');
+});
+
+test('1.2.0: 맺음말과 꼭지 차례는 AI 원칙 목록에 섞이지 않고 저장 후 그대로 돌아온다', () => {
+  const c = parseCover('잡지: 물음\nAI 원칙:\n- 확인한다.\n꼭지 차례: 자연과학, 여는 글\n맺음말: **학생 기자들이** 함께 만들었습니다.\n만든 날: 2027년 7월');
+  assert.deepEqual(c.principles, ['확인한다.']);
+  assert.deepEqual(c.sectionOrder, ['자연과학', '여는 글']);
+  assert.equal(c.closing, '학생 기자들이 함께 만들었습니다.');
+  assert.deepEqual(parseCover(serialize(c)), c);
+  const plain = parseCover('잡지: 물음\nAI 원칙:\n- 확인한다.');
+  assert.ok(!/꼭지 차례|맺음말/.test(serialize(plain)), '없는 키는 저장하지 않는다');
+  assert.deepEqual(parseCover(serialize(plain)), plain);
+});
+
+test('1.2.0: 꼭지 차례가 있으면 그 차례대로, 목록에 없는 꼭지는 뒤에 파일 차례로', () => {
+  const ex = sandbox.module.exports;
+  const a = (section, title) => parseArticle(`꼭지: ${section}\n제목: ${title}\n문단`);
+  const articles = [a('자연과학', 'n1'), a('취재 뒷이야기', 'x1'), a('여는 글', 'o1'), a('학교에게 묻다', 's1'), a('자연과학', 'n2'), a('선생님의 물음표', 't1'), a('사회과학', 'p1')];
+  try {
+    ex.state.pieces = [parseCover('잡지: 물음\n꼭지 차례: 학교에게 묻다, 여는 글, 사회과학, 자연과학')].concat(articles);
+    assert.deepEqual(Array.from(ex.orderedArticles(), x => x.title), ['s1', 'o1', 'p1', 'n1', 'n2', 'x1', 't1']);
+    ex.state.pieces = [parseCover('잡지: 물음')].concat(articles);
+    assert.deepEqual(Array.from(ex.orderedArticles(), x => x.title), ['o1', 'p1', 'n1', 'n2', 'x1', 's1', 't1'], '꼭지 차례가 없으면 1.1 차례');
+  } finally { ex.state.pieces = []; }
+});
+
+test('1.2.0: 기자의 말 쪽은 기자의 말이 처음 나오는 꼭지 바로 앞, 키가 없으면 여는 글 뒤', () => {
+  const ex = sandbox.module.exports;
+  const a = (section, title, note) => parseArticle(`꼭지: ${section}\n제목: ${title}${note ? '\n기자의 말: ' + note : ''}\n문단`);
+  const articles = [a('여는 글', 'o1'), a('학교에게 묻다', 's1'), a('사회과학', 'p1'), a('사회과학', 'p2', '바뀌었다.'), a('자연과학', 'n1', '알았다.')];
+  const steps = plan => Array.from(plan, step => step.notes ? '기자의 말' : step.article.title + (step.firstPart ? '*' : ''));
+  const ordered = parseCover('잡지: 물음\n꼭지 차례: 여는 글, 학교에게 묻다, 사회과학, 자연과학');
+  assert.deepEqual(steps(ex.bodyPlan(articles, ordered)), ['o1*', 's1*', '기자의 말', 'p1*', 'p2', 'n1*']);
+  assert.deepEqual(steps(ex.bodyPlan(articles, parseCover('잡지: 물음'))), ['o1', '기자의 말', 's1*', 'p1*', 'p2', 'n1*']);
+  const quiet = articles.map(x => Object.assign({}, x, { authorNote: '' }));
+  assert.deepEqual(steps(ex.bodyPlan(quiet, ordered)), ['o1*', 's1*', 'p1*', 'p2', 'n1*'], '기자의 말이 없으면 쪽 자리도 없다');
+});
+
+test('1.2.0: 꼭지 차례가 있으면 PART 글자를 붙이지 않고 차례 묶음에 꼭지 이름만 쓴다', () => { withTextDOM(() => {
+  const api = sandbox.module.exports, surface = new TextElement('main');
+  const articles = ['사회과학', '자연과학'].map((section, i) => parseArticle(`꼭지: ${section}\n제목: 물음 ${i}\n기자: 별`));
+  try {
+    api.setSurface(surface);
+    api.state.cover = parseCover('잡지: 물음'); api.state.pages = [];
+    assert.equal(api.partLabel('사회과학'), 'PART 1'); assert.equal(api.partLabel('자연과학'), 'PART 2');
+    api.renderContents(articles);
+    assert.deepEqual(api.state.pages[0].flow.querySelectorAll('.qm-toc-group').map(node => node.textContent), ['PART 1  사람과 사회의 물음표', 'PART 2  몸과 자연의 물음표']);
+    api.state.cover = parseCover('잡지: 물음\n꼭지 차례: 사회과학, 자연과학\n꼭지 이름: 사회과학 = 둘, 기자가 묻다 · 사람과 사회'); api.state.pages = []; surface.children = [];
+    assert.equal(api.partLabel('사회과학'), '');
+    api.renderContents(articles);
+    assert.deepEqual(api.state.pages[0].flow.querySelectorAll('.qm-toc-group').map(node => node.textContent), ['둘, 기자가 묻다 · 사람과 사회', '몸과 자연의 물음표']);
+  } finally { api.state.pages = []; api.state.cover = null; api.setSurface(null); }
+}); });
+
+test('1.2.0: 뒤표지 맺음말은 표지 글에 있을 때만 textContent로 넣는다', () => { withTextDOM(() => {
+  const api = sandbox.module.exports, surface = new TextElement('main');
+  const articles = [parseArticle('꼭지: 자연과학\n제목: 물음\n기자: 별')];
+  try {
+    api.setSurface(surface);
+    api.state.cover = parseCover('잡지: 물음\n맺음말: <b>함께</b> 만들었습니다.'); api.state.pages = [];
+    api.renderBack(articles);
+    assert.equal(api.state.pages[0].inner.querySelector('.qm-credit').textContent, '<b>함께</b> 만들었습니다.');
+    api.state.cover = parseCover('잡지: 물음'); api.state.pages = []; surface.children = [];
+    api.renderBack(articles);
+    assert.equal(api.state.pages[0].inner.querySelector('.qm-credit'), null);
+    assert.ok(!api.state.pages[0].paper.textContent.includes('마주온'), '기본 문장은 없다');
+  } finally { api.state.pages = []; api.state.cover = null; api.setSurface(null); }
+}); });
+
+test('1.2.0: audit().noSource는 출처 경고와 같은 판단으로 기사 제목을 모은다', () => {
+  const ex = sandbox.module.exports;
+  try {
+    ex.state.pieces = [
+      parseArticle('꼭지: 자연과학\n제목: 출처 없음\n문단'),
+      parseArticle('꼭지: 사회과학\n제목: 출처 있음\n문단 (출처: 기관, 자료, 2026)'),
+      parseArticle('꼭지: 여는 글\n제목: 창간사\n문단')
+    ];
+    ex.state.pages = [];
+    const report = ex.audit();
+    assert.deepEqual(Array.from(report.noSource), ['출처 없음']);
+    assert.deepEqual(Array.from(report.warnings).filter(w => w.endsWith('출처가 없습니다.')), ['출처 없음: 출처가 없습니다.']);
+  } finally { ex.state.pieces = []; }
+});
+
+test('1.2.0: audit().pieces는 첫 쪽, 끝 쪽, 출처 수(겹친 출처는 한 번), 빈 그림 수를 싣는다(그리기 전에는 그림 줄로 센다)', () => {
+  const ex = sandbox.module.exports;
+  try {
+    const article = parseArticle('꼭지: 자연과학\n제목: 지렁이\n그림: | 대표 자리\n하나 (출처: 기관, 자료, 2021)\n그림: https://example.org/a.png | 채운 그림\n둘 (출처: 기관, 자료, 2021)\n그림: http://example.org/b.png | 위험 주소는 빈 자리\n셋 (출처: 다른 기관, 자료, 2022)');
+    const lone = parseArticle('꼭지: 여는 글\n제목: 창간사\n문단');
+    ex.state.pieces = [article, lone];
+    ex.state.pages = [];
+    const [a, b] = ex.audit().pieces;
+    assert.equal(a.sources, 2); assert.equal(a.emptyFigures, 2);
+    assert.equal(a.firstPage, null); assert.equal(a.lastPage, null);
+    assert.equal(b.sources, 0); assert.equal(b.emptyFigures, 0);
+  } finally { ex.state.pieces = []; }
+});
+
+test('1.2.0: 그린 뒤 audit()는 그 조각의 쪽에서 빈 그림 틀을 세고 채움 쪽(독자 질문함, 메모)을 fillerPages로 알린다', () => {
+  const ex = sandbox.module.exports;
+  const article = parseArticle('꼭지: 자연과학\n제목: 지렁이\n문단 (출처: 기관, 자료)');
+  const cover = parseCover('잡지: 시험');
+  const paper = (page, empty) => ({ dataset: { page: String(page) }, querySelector: () => null, getBoundingClientRect: () => rect(0, 0, 100, 100),
+    querySelectorAll: selector => selector === '.qm-figure[data-empty="true"]' ? Array.from({ length: empty }, () => ({})) : [] });
+  const solid = () => geometry([rect(0, 0, 100, 100)], [], [geometry([rect(0, 0, 100, 100)])]);
+  const pages = [['cover', null, 1], ['contents', null, 0], ['article', article, 2], ['article', article, 1], ['questions', null, 0], ['memo', null, 0], ['memo', null, 0], ['back', null, 0]]
+    .map(([kind, piece, empty], i) => ({ kind, piece, paper: paper(i + 1, empty), inner: solid() }));
+  const surface = { querySelectorAll: () => [] }, saved = sandbox.document;
+  // 넘침 검사의 글 훑기는 빈 결과로 둔다(이 시험은 쪽 배치가 아니라 세기만 본다).
+  sandbox.document = Object.assign(Object.create(saved), { createTreeWalker: () => ({ nextNode: () => null }) });
+  try {
+    ex.state.pieces = [cover, article]; ex.state.pages = pages; ex.setSurface(surface);
+    const report = ex.audit();
+    const [c, a] = report.pieces;
+    assert.equal(c.firstPage, 1); assert.equal(c.lastPage, 1); assert.equal(c.emptyFigures, 1);
+    assert.deepEqual(Array.from(a.pages), [3, 4]); assert.equal(a.firstPage, 3); assert.equal(a.lastPage, 4);
+    assert.equal(a.emptyFigures, 3); assert.equal(a.sources, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(report.fillerPages)), [
+      { page: 5, kind: 'questions', name: '독자 질문함' }, { page: 6, kind: 'memo', name: '메모' }, { page: 7, kind: 'memo', name: '메모' }]);
+  } finally { sandbox.document = saved; ex.state.pieces = []; ex.state.pages = []; ex.setSurface(null); }
+});
+
+test('1.2.0: 버전 표기와 setBleed는 Node에서도 Promise를 돌려준다', () => {
+  const api = require('../magazine.js');
+  assert.equal(api.version, '1.2.0');
+  assert.match(source.split('\n')[0], /1\.2\.0/);
+  assert.equal(typeof api.setBleed(true).then, 'function');
 });
 
 console.log(`\n${passed}개 시험 통과`);

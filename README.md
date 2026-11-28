@@ -1,5 +1,21 @@
 # 질문 잡지
 
+학생 기자와 한 학기 동안 학교 '질문 잡지'를 만드는 도구 모음입니다. 2026년 천안쌍용고등학교 과학·사회 잡지 「쌍용의 질문」 창간호를 만든 과정에서 나왔습니다.
+
+> 답은 AI가 내놓아도, 질문은 우리가 던집니다.
+
+| 무엇 | 어디 | 누구에게 |
+|---|---|---|
+| 「질문 잡지 만들기」 스킬 | [`skill/question-magazine/`](skill/question-magazine/SKILL.md) | Claude, Codex 같은 AI 도구에 올려 16주 단계마다 공지, 학생용 프롬프트, 검사표, 조판을 맡기려는 선생님 |
+| 교사용 수첩(PDF) | Releases | AI 도구 없이 주마다 펴서 따라 하려는 선생님 |
+| 잡지 렌더러 `magazine.js` | 이 문서 아래 | 기사 글을 A4 잡지 쪽으로 펼치려는 사람 |
+
+스킬이 지키는 원칙은 넷입니다. 제목은 질문으로 쓴다. 문단의 첫 문장은 학생이 직접 쓴다. ★ 문단(내가 겪은 일, 내 경험 다시 보기, 남은 궁금증)은 AI 없이 쓴다. AI가 알려 준 사실은 학생이 출처를 열어 확인한다.
+
+받는 법과 올리는 법은 [handbook/install.md](handbook/install.md)에 있습니다. 수첩은 `python3 handbook/build.py`로 다시 만들고, 스킬 묶음은 `sh tools/package-skill.sh`로 만듭니다.
+
+## 잡지 렌더러 magazine.js
+
 기사 글을 A4 잡지로 펼치는 의존성 없는 스크립트입니다. HTML의 `<head>`에서 `magazine.js`를 불러오면 표지, 차례와 2단 기사 쪽을 만듭니다. 화면에서 기사를 더하고 그림을 넣은 뒤 HTML로 저장하거나 인쇄할 수 있습니다.
 
 ```html
@@ -45,8 +61,8 @@ node test/parse.test.mjs
 node --check magazine.js
 ```
 
-브라우저에서 `await QuestionMagazine.ready` 뒤 `QuestionMagazine.audit()`를 실행하면 실제 DOM의 넘침, 빈 그림과 출처 누락 등을 확인할 수 있습니다. `ready`는 쪽 나누기만 기다립니다. 그림 변환까지 기다리려면 `await QuestionMagazine.imagesReady`를 실행하세요. `pages`는 전체 쪽수, 각 `pieces[].pages`는 그 조각의 쪽 번호 배열, `pieces[].easyPanels`는 쉽게 보기 컷 수입니다. `emptyFigures`는 개수, `brokenImages`는 주소와 쪽 번호의 배열입니다. `add(text)`와 `render()`는 쪽 나누기가 끝나면 풀리는 Promise를 돌려줍니다. Node에서는 `require('./magazine.js')`로 순수 파서를 불러옵니다.
+브라우저에서 `await QuestionMagazine.ready` 뒤 `QuestionMagazine.audit()`를 실행하면 실제 DOM의 넘침, 빈 그림과 출처 누락 등을 확인할 수 있습니다. `ready`는 쪽 나누기만 기다립니다. 그림 변환까지 기다리려면 `await QuestionMagazine.imagesReady`를 실행하세요. `pages`는 전체 쪽수, 각 `pieces[].pages`는 그 조각의 쪽 번호 배열, `pieces[].easyPanels`는 쉽게 보기 컷 수입니다. `emptyFigures`는 개수, `brokenImages`는 주소와 쪽 번호의 배열, `noSource`는 출처가 없는 기사 제목의 배열입니다. `setBleed(true)`는 도련 3mm를 켜고 다시 그린 뒤 풀리는 Promise를 돌려줍니다(1.2.0). `add(text)`와 `render()`는 쪽 나누기가 끝나면 풀리는 Promise를 돌려줍니다. Node에서는 `require('./magazine.js')`로 순수 파서를 불러옵니다.
 
 쪽은 축소 전 크기로 재고 화면 폭에 맞춰 줄입니다. 글꼴이나 주소 그림은 인터넷 연결이 필요합니다. 그림을 파일에 담지 못하면 저장한 HTML에 원래 주소를 남깁니다. 저장 파일은 처음 불러온 스크립트의 전체 주소를 사용합니다. 도련을 켜면 출력 용지는 216×303mm입니다.
 
-이 환경에서는 브라우저와 인쇄 결과를 확인하지 않았습니다. 두 예시를 320px, 375px, 768px, 1024px와 PC 폭에서 열어 `audit()` 결과와 인쇄 미리 보기를 함께 확인하세요. 한 단보다 큰 통째 덩어리는 보존하고 오류로 알립니다.
+1.2.0에서 스킬의 빈 잡지 틀을 크롬으로 PDF로 뽑아 쪽 차례, 도련 216×303mm, Type 3 글꼴 0을 확인했습니다. 글꼴은 크롬 PDF에서 Type 3로 들어가지 않는 Pretendard 정적판과 나눔명조를 씁니다. 두 예시를 320px, 375px, 768px, 1024px와 PC 폭에서 열어 `audit()` 결과와 인쇄 미리 보기를 함께 확인하세요. 한 단보다 큰 통째 덩어리는 보존하고 오류로 알립니다.

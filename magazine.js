@@ -1,4 +1,4 @@
-/* 질문 잡지 렌더러 — ES2018, dependencies: none */
+/* 질문 잡지 렌더러 1.2.0 — ES2018, dependencies: none */
 (function (root, factory) {
   'use strict';
   var api = factory();
@@ -184,7 +184,7 @@
   }
   function parseCover(text) {
     var cover = { kind: 'cover', name: '질문 잡지', english: '', issue: '', school: '', tagline: '',
-      hero: null, question: '', color: '#1F5F8B', date: '', sectionNames: Object.create(null), principles: [] };
+      hero: null, question: '', color: '#1F5F8B', date: '', sectionNames: Object.create(null), sectionOrder: [], closing: '', principles: [] };
     var principles = false;
     linesOf(text).forEach(function (raw) {
       var line = raw.trim();
@@ -192,6 +192,14 @@
       if (/^!\[[^\]]*\]\(/.test(line)) { cover.hero = parseFigure(line); principles = false; return; }
       var kv = keyValue(line);
       if (kv && kv.key === 'AI 원칙') { principles = true; if (kv.value) cover.principles.push(kv.value); return; }
+      // 꼭지 차례(1.2.0): 쉼표로 나눈 꼭지 이름. 여러 줄이면 이어 붙이고, 같은 꼭지는 한 번만 둔다.
+      if (kv && kv.key === '꼭지 차례') {
+        principles = false;
+        kv.value.split(/[,，、]/).forEach(function (name) { name = name.trim(); if (name && cover.sectionOrder.indexOf(name) < 0) cover.sectionOrder.push(name); });
+        return;
+      }
+      // 맺음말(1.2.0): 뒤표지 맨 아래 문장. 키가 없으면 아무 문장도 넣지 않는다.
+      if (kv && kv.key === '맺음말') { principles = false; cover.closing = kv.value; return; }
       if (kv && kv.key === '꼭지 이름') {
         principles = false;
         var split = kv.value.indexOf('=');
@@ -209,13 +217,13 @@
   }
 
   var resolveReady;
-  var api = { ready: new Promise(function (resolve) { resolveReady = resolve; }), parseArticle: parseArticle, parseCover: parseCover,
+  var api = { version: '1.2.0', ready: new Promise(function (resolve) { resolveReady = resolve; }), parseArticle: parseArticle, parseCover: parseCover,
     get imagesReady() { return api.ready.then(function () { return state.queue; }).then(waitForImages); },
-    audit: audit, add: add, render: render };
+    audit: audit, add: add, render: render, setBleed: setBleed };
   var browser = typeof document !== 'undefined' && typeof window !== 'undefined';
   var state = { pieces: [], pages: [], failures: [], bleed: false, sequence: 0, mounted: false, queue: Promise.resolve(), cover: null, fontStyles: Promise.resolve() };
   var imageJobs = new WeakMap(), imageCache = new Map(), imagePending = new Set(), figureViews = new Map(), unsavedImages = new WeakSet();
-  var stage, status, message, orderPanel, fileInput, printStyle;
+  var stage, status, message, orderPanel, fileInput, printStyle, bleedBox;
   var scriptURL = browser && document.currentScript ? document.currentScript.src || 'magazine.js' : 'magazine.js';
 
   function element(tag, className, text) {
@@ -226,6 +234,9 @@
   }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
   function sectionColor(section) { return section === '사회과학' ? '#1F5F8B' : section === '자연과학' ? '#C8622A' : '#4A5A3C'; }
+  // 표지에 꼭지 차례가 있으면 PART 번호를 붙이지 않는다(꼭지 이름이 번호를 품는다).
+  function hasSectionOrder(cover) { cover = cover || state.cover; return !!(cover && cover.sectionOrder && cover.sectionOrder.length); }
+  function partLabel(section) { return hasSectionOrder() ? '' : section === '사회과학' ? 'PART 1' : section === '자연과학' ? 'PART 2' : ''; }
   function sectionName(section) {
     return state.cover.sectionNames[section] || (section === '사회과학' ? '사람과 사회의 물음표' : section === '자연과학' ? '몸과 자연의 물음표' : section || '그 밖의 질문');
   }
@@ -266,8 +277,9 @@
     while ((match = pattern.exec(value))) {
       node.appendChild(document.createTextNode(value.slice(last, match.index)));
       if (citations === false) {
-        var address = match[0], label = Array.from(address.replace(/^https:\/\//i, '').replace(/^www\./i, ''));
-        var link = element('a', '', label.length > 38 ? label.slice(0, 36).join('') + '…' : label.join(''));
+        // 1.2.0: 인쇄본 독자가 그대로 쳐서 열 수 있게 주소를 줄이지 않는다(https://만 뗀다).
+        // 화면과 인쇄가 같은 글이어야 쪽 나누기가 맞으므로 화면에서도 전체 주소다. 줄바꿈은 .qm-source가 허용한다.
+        var address = match[0], link = element('a', '', address.replace(/^https:\/\//i, ''));
         link.href = /^www\./i.test(address) ? 'https://' + address : address;
         link.title = address; link.rel = 'noreferrer'; node.appendChild(link);
       } else if (match[1] !== undefined) { node.appendChild(renderTex(element('span', 'qm-tex'), match[1], false)); }
@@ -283,7 +295,7 @@
     .qm-tex .katex { font-size:1.02em; }
     :root { --qm-width:210mm; --qm-height:297mm; --qm-bleed:0mm; }
     * { box-sizing:border-box; }
-    body.qm-app { margin:0; color:#222820; background:#e7e8e5; font-family:'Pretendard Variable',Pretendard,sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+    body.qm-app { margin:0; color:#222820; background:#e7e8e5; font-family:Pretendard,sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
     .qm-toolbar { padding:18px max(16px,calc((100% - 1040px)/2)); background:#fff; border-bottom:1px solid #c9cec5; }
     .qm-toolbar h1 { margin:0 0 14px; font-size:22px; line-height:1.3; }
     .qm-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
@@ -307,41 +319,41 @@
     .qm-order-name { flex:1 1 240px; min-width:0; font-size:16px; }
     .qm-stage { padding:24px 12px 48px; }
     .qm-shell { position:relative; margin:0 auto 24px; overflow:hidden; }
-    .qm-sheet { position:relative; width:var(--qm-width); height:var(--qm-height); padding:calc(18mm + var(--qm-bleed)) calc(16mm + var(--qm-bleed)) calc(20mm + var(--qm-bleed)); background:#fff; transform-origin:top left; color:#222820; font-family:'Noto Serif KR',serif; font-size:9.5pt; line-height:1.7; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
-    .qm-sheet h1,.qm-sheet h2,.qm-sheet h3,.qm-sans { font-family:'Pretendard Variable',Pretendard,sans-serif; text-wrap:balance; }
+    .qm-sheet { position:relative; width:var(--qm-width); height:var(--qm-height); padding:calc(18mm + var(--qm-bleed)) calc(16mm + var(--qm-bleed)) calc(20mm + var(--qm-bleed)); background:#fff; transform-origin:top left; color:#222820; font-family:'Nanum Myeongjo',serif; font-size:9.5pt; line-height:1.7; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+    .qm-sheet h1,.qm-sheet h2,.qm-sheet h3,.qm-sans { font-family:Pretendard,sans-serif; text-wrap:balance; }
     .qm-sheet h1 { font-size:29pt; line-height:1.22; letter-spacing:-.025em; margin:3mm 0; }
     .qm-sheet h2 { font-size:28pt; line-height:1.25; margin:0 0 9mm; }
     .qm-inner { height:100%; min-height:0; position:relative; }
-    .qm-running { position:absolute; top:calc(8mm + var(--qm-bleed)); left:calc(16mm + var(--qm-bleed)); right:calc(16mm + var(--qm-bleed)); font:8pt/1.4 'Pretendard Variable',sans-serif; color:#525e50; }
-    .qm-folio { position:absolute; bottom:calc(8mm + var(--qm-bleed)); right:calc(16mm + var(--qm-bleed)); font:9pt/1.2 'Pretendard Variable',sans-serif; }
+    .qm-running { position:absolute; top:calc(8mm + var(--qm-bleed)); left:calc(16mm + var(--qm-bleed)); right:calc(16mm + var(--qm-bleed)); font:8pt/1.4 Pretendard,sans-serif; color:#525e50; }
+    .qm-folio { position:absolute; bottom:calc(8mm + var(--qm-bleed)); right:calc(16mm + var(--qm-bleed)); font:9pt/1.2 Pretendard,sans-serif; }
     .qm-sheet[data-even='true'] .qm-folio { right:auto; left:calc(16mm + var(--qm-bleed)); }
-    .qm-band { margin:0 0 4mm; padding:2mm 3mm; background:var(--qm-color); color:#fff; font:700 9pt/1.5 'Pretendard Variable',sans-serif; }
-    .qm-subtitle { margin:3mm 0; font:12pt/1.55 'Pretendard Variable',sans-serif; color:#50584e; }
-    .qm-byline { margin:3mm 0 5mm; font:8.5pt/1.5 'Pretendard Variable',sans-serif; }
+    .qm-band { margin:0 0 4mm; padding:2mm 3mm; background:var(--qm-color); color:#fff; font:700 9pt/1.5 Pretendard,sans-serif; }
+    .qm-subtitle { margin:3mm 0; font:12pt/1.55 Pretendard,sans-serif; color:#50584e; }
+    .qm-byline { margin:3mm 0 5mm; font:8.5pt/1.5 Pretendard,sans-serif; }
     .qm-article-head { padding-bottom:4mm; }
     .qm-columns { column-count:2; column-gap:7mm; column-fill:auto; width:100%; text-align:left; }
     .qm-columns > p { margin:0 0 3mm; orphans:2; widows:2; }
     .qm-columns .qm-continuation { text-indent:0; }
     .qm-heading { font-size:12pt; line-height:1.45; margin:4mm 0 2mm; break-after:avoid; break-inside:avoid; color:var(--qm-color); }
     .qm-heading:first-child { margin-top:0; }
-    .qm-reference { color:var(--qm-color); font:700 6.5pt/0 'Pretendard Variable',sans-serif; padding-left:.5mm; }
+    .qm-reference { color:var(--qm-color); font:700 6.5pt/0 Pretendard,sans-serif; padding-left:.5mm; }
     .qm-figure { margin:0 0 4mm; break-inside:avoid; text-align:left; }
     .qm-image-frame { position:relative; width:100%; aspect-ratio:4/3; overflow:hidden; cursor:pointer; background:#eff1ed; }
     .qm-hero .qm-image-frame { height:80mm; aspect-ratio:auto; }
     .qm-image-frame img { display:block; width:100%; height:100%; object-fit:cover; }
     .qm-image-frame img[hidden] { display:none; }
     .qm-figure[data-empty='true'] .qm-image-frame,.qm-figure[data-broken='true'] .qm-image-frame { background:repeating-linear-gradient(135deg,#eef0eb 0,#eef0eb 3mm,#e3e7df 3mm,#e3e7df 3.5mm); }
-    .qm-image-help { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; padding:5mm; gap:3mm; text-align:center; font:10pt/1.6 'Pretendard Variable',sans-serif; color:#3d4b38; }
+    .qm-image-help { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; padding:5mm; gap:3mm; text-align:center; font:10pt/1.6 Pretendard,sans-serif; color:#3d4b38; }
     .qm-image-help[hidden] { display:none; }
     .qm-image-help .qm-screen-only { font-size:16px; }
     .qm-figure figcaption { font-size:7.5pt; line-height:1.55; margin-top:1.5mm; }
     .qm-easy-bottom { position:absolute; inset:auto 0 0; }
     .qm-easy-strip { height:85mm; padding-bottom:5mm; break-inside:avoid; }
-    .qm-easy-strip h3 { margin:0 0 3mm; color:var(--qm-color); font:700 12pt/1.4 'Pretendard Variable',sans-serif; }
+    .qm-easy-strip h3 { margin:0 0 3mm; color:var(--qm-color); font:700 12pt/1.4 Pretendard,sans-serif; }
     .qm-easy-panels { display:grid; gap:4mm; align-items:start; }
     .qm-easy-panels .qm-figure { margin:0; min-width:0; }
     .qm-easy-panels .qm-image-frame { aspect-ratio:1; max-width:52mm; margin-inline:auto; }
-    .qm-easy-panels figcaption { font:700 12pt/1.35 'Pretendard Variable',sans-serif; text-align:center; }
+    .qm-easy-panels figcaption { font:700 12pt/1.35 Pretendard,sans-serif; text-align:center; }
     .qm-easy-panels .qm-image-help { padding:2mm; gap:1mm; font-size:9pt; }
     .qm-easy-panels .qm-screen-only { font-size:9pt; }
     .qm-quote { break-inside:avoid; color:var(--qm-color); font-size:13pt; line-height:1.6; border-block:1px solid currentColor; padding:4mm 0; margin:3mm 0 5mm; text-align:left; }
@@ -351,12 +363,12 @@
     .qm-box ul { padding-left:4mm; margin:2mm 0; }
     .qm-source { margin:0 0 2mm; padding-left:5mm; font-size:6.5pt; line-height:1.35; overflow-wrap:anywhere; text-align:left; }
     .qm-source.qm-continuation { list-style:none; }
-    .qm-source a { color:inherit; text-decoration-thickness:1px; text-underline-offset:2px; }
+    .qm-source a { color:inherit; text-decoration-thickness:1px; text-underline-offset:2px; word-break:normal; overflow-wrap:anywhere; }
     .qm-compact .qm-hero .qm-image-frame { height:64mm; }
     .qm-compact .qm-columns .qm-figure .qm-image-frame { aspect-ratio:16/10; }
     .qm-compact .qm-source { font-size:6.2pt; }
     .qm-compact .qm-quote { font-size:12pt; }
-    .qm-article-question { position:absolute; left:0; right:0; display:flex; flex-direction:column; justify-content:center; gap:4mm; padding:6mm; background:var(--qm-tint); text-align:center; font-family:'Pretendard Variable',sans-serif; }
+    .qm-article-question { position:absolute; left:0; right:0; display:flex; flex-direction:column; justify-content:center; gap:4mm; padding:6mm; background:var(--qm-tint); text-align:center; font-family:Pretendard,sans-serif; }
     .qm-article-question p { margin:0; }
     .qm-article-question-label { color:var(--qm-color); font-size:8pt; line-height:1.4; }
     .qm-article-question h3 { margin:0; font-size:18pt; font-weight:700; line-height:1.4; }
@@ -365,8 +377,8 @@
     .qm-cover .qm-inner { display:flex; flex-direction:column; z-index:2; pointer-events:none; }
     .qm-cover-masthead { flex:none; min-height:55mm; padding-block:5mm; }
     .qm-cover-name { color:var(--qm-color); font-size:43pt !important; line-height:1.15 !important; margin:3mm 0 5mm !important; }
-    .qm-cover-english { font:700 10pt/1.4 'Pretendard Variable',sans-serif; letter-spacing:.08em; margin:0; }
-    .qm-cover-meta { font:10pt/1.7 'Pretendard Variable',sans-serif; margin:0; }
+    .qm-cover-english { font:700 10pt/1.4 Pretendard,sans-serif; letter-spacing:.08em; margin:0; }
+    .qm-cover-meta { font:10pt/1.7 Pretendard,sans-serif; margin:0; }
     .qm-cover > .qm-figure { position:absolute; inset:calc(60mm + var(--qm-bleed)) 0 0; margin:0; }
     .qm-cover > .qm-figure figcaption { display:none; }
     .qm-cover .qm-image-frame { height:100%; aspect-ratio:auto; }
@@ -375,23 +387,23 @@
     .qm-cover::before { content:''; position:absolute; inset:0 0 auto; height:calc(60mm + var(--qm-bleed)); background:#f8f6f0; }
     .qm-cover-questions { margin-top:auto; padding:6mm; background:rgba(255,255,255,.92); border-radius:3mm; }
     .qm-cover-questions h2 { font-size:12pt; margin:0 0 3mm; }
-    .qm-cover-question,.qm-cover-item { display:flex; align-items:baseline; gap:3mm; margin:2mm 0; font-family:'Pretendard Variable',sans-serif; }
+    .qm-cover-question,.qm-cover-item { display:flex; align-items:baseline; gap:3mm; margin:2mm 0; font-family:Pretendard,sans-serif; }
     .qm-cover-question { font-size:22pt; line-height:1.35; }
     .qm-cover-item { font-size:12pt; line-height:1.4; }
     .qm-question-dot { flex:none; width:2.5mm; height:2.5mm; border-radius:50%; background:var(--qm-color); }
     .qm-cover-tagline { margin:0; padding-top:4mm; font-size:11pt; line-height:1.5; }
     .qm-cover-strip { position:absolute; inset:0 0 auto; z-index:3; height:5mm; background:var(--qm-color); }
     .qm-flow { height:100%; }
-    .qm-toc-group { font:700 12pt/1.5 'Pretendard Variable',sans-serif; color:var(--qm-color); margin:6mm 0 3mm; break-after:avoid; }
+    .qm-toc-group { font:700 12pt/1.5 Pretendard,sans-serif; color:var(--qm-color); margin:6mm 0 3mm; break-after:avoid; }
     .qm-toc-row { display:grid; grid-template-columns:minmax(0,1fr) 18mm; gap:5mm; padding:3mm 0; border-bottom:1px solid #dce0d7; break-inside:avoid; }
-    .qm-toc-row strong { display:block; font:700 12pt/1.45 'Pretendard Variable',sans-serif; }
+    .qm-toc-row strong { display:block; font:700 12pt/1.45 Pretendard,sans-serif; }
     .qm-toc-row small { display:block; font-size:8pt; margin-top:1mm; }
-    .qm-toc-number { text-align:right; align-self:center; font:10pt/1.5 'Pretendard Variable',sans-serif; font-variant-numeric:tabular-nums; }
+    .qm-toc-number { text-align:right; align-self:center; font:10pt/1.5 Pretendard,sans-serif; font-variant-numeric:tabular-nums; }
     .qm-note-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3mm; align-content:start; }
     .qm-note-card { min-width:0; background:var(--qm-tint); padding:3mm; }
     .qm-note-card h3 { margin:0 0 1mm; font-size:11pt; line-height:1.3; color:var(--qm-color); }
     .qm-note-card p { margin:1.5mm 0 0; font-size:9pt; line-height:1.55; }
-    .qm-note-card small { display:block; font:8pt/1.4 'Pretendard Variable',sans-serif; }
+    .qm-note-card small { display:block; font:8pt/1.4 Pretendard,sans-serif; }
     .qm-writing-lines { height:175mm; margin-top:10mm; background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(12mm - 1px),#bfc8b9 calc(12mm - 1px),#bfc8b9 12mm); }
     .qm-back h3 { font-size:13pt; margin:8mm 0 3mm; color:var(--qm-color); }
     .qm-back p,.qm-back li { font-size:10pt; line-height:1.85; }
@@ -418,8 +430,8 @@
     var style = element('style'); style.textContent = CSS; document.head.appendChild(style);
     printStyle = element('style'); document.head.appendChild(printStyle);
     state.fontStyles = Promise.all([
-      'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css',
-      'https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;700&display=swap'
+      'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css',
+      'https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700;800&display=swap'
     ].map(function (href) {
       return new Promise(function (resolve) {
         var link = element('link'); link.rel = 'stylesheet'; link.href = href;
@@ -721,8 +733,10 @@
     var head;
     if (first) {
       head = element('header', 'qm-article-head');
-      var part = article.section === '사회과학' ? 'PART 1' : article.section === '자연과학' ? 'PART 2' : '';
-      head.appendChild(element('div', 'qm-band', firstPart && part ? part + '  ' + sectionName(article.section) : article.section || '질문'));
+      var part = partLabel(article.section);
+      // 꼭지 차례가 있으면 꼭지의 첫 기사 띠에 꼭지 이름(예: '하나, 학교에게 묻다')을 그대로 쓴다.
+      head.appendChild(element('div', 'qm-band', firstPart && part ? part + '  ' + sectionName(article.section)
+        : firstPart && hasSectionOrder() ? sectionName(article.section) : article.section || '질문'));
       var title = element('h1', '', article.title || '제목 없는 기사'); head.appendChild(title);
       if (article.subtitle) head.appendChild(element('p', 'qm-subtitle', article.subtitle));
       head.appendChild(element('p', 'qm-byline', bylineText(article)));
@@ -861,9 +875,31 @@
 
   function orderedArticles() {
     var articles = state.pieces.filter(function (piece) { return piece.kind === 'article'; });
-    var sections = ['여는 글', '사회과학', '자연과학'];
-    articles.forEach(function (piece) { if (sections.indexOf(piece.section) === -1) sections.push(piece.section); });
+    var cover = state.pieces.find(function (piece) { return piece.kind === 'cover'; });
+    // 표지의 꼭지 차례가 먼저, 목록에 없는 꼭지는 그 뒤에 파일에 나온 차례로.
+    var sections = hasSectionOrder(cover) ? [] : ['여는 글', '사회과학', '자연과학'];
+    (hasSectionOrder(cover) ? cover.sectionOrder : []).concat(articles.map(function (piece) { return piece.section; })).forEach(function (section) {
+      if (sections.indexOf(section) === -1) sections.push(section);
+    });
     return sections.reduce(function (all, section) { return all.concat(articles.filter(function (piece) { return piece.section === section; })); }, []);
+  }
+  // 표지와 차례 다음에 그릴 것의 차례. 꼭지 차례가 없으면 1.1과 같다(여는 글 → 기자의 말 → 나머지).
+  // 꼭지 차례가 있으면 기자의 말 쪽은 기자의 말이 든 기사가 처음 나오는 꼭지 바로 앞에 둔다.
+  function bodyPlan(articles, cover) {
+    var plan = [], seen = [];
+    function article(piece, firstPart) { plan.push({ article: piece, firstPart: firstPart }); seen.push(piece.section); }
+    if (!hasSectionOrder(cover)) {
+      articles.filter(function (a) { return a.section === '여는 글'; }).forEach(function (a) { article(a, false); });
+      plan.push({ notes: true });
+      articles.filter(function (a) { return a.section !== '여는 글'; }).forEach(function (a) { article(a, seen.indexOf(a.section) < 0); });
+      return plan;
+    }
+    var noted = articles.find(function (a) { return a.authorNote; }), placed = !noted;
+    articles.forEach(function (a) {
+      if (!placed && a.section === noted.section) { plan.push({ notes: true }); placed = true; }
+      article(a, seen.indexOf(a.section) < 0);
+    });
+    return plan;
   }
   function coverQuestions(cover, articles) {
     var candidates = articles.filter(function (article) { return article.section === '사회과학' || article.section === '자연과학'; });
@@ -906,7 +942,8 @@
   function renderContents(articles) {
     var page = flowPage('contents', '차례'), current = null;
     articles.forEach(function (article) {
-      var group = article.section !== current ? element('h3', 'qm-toc-group', (article.section === '사회과학' ? 'PART 1  ' : article.section === '자연과학' ? 'PART 2  ' : '') + sectionName(article.section)) : null;
+      var part = partLabel(article.section);
+      var group = article.section !== current ? element('h3', 'qm-toc-group', (part ? part + '  ' : '') + sectionName(article.section)) : null;
       var row = element('div', 'qm-toc-row'), label = element('div');
       label.appendChild(element('strong', '', article.title || '제목 없는 기사')); label.appendChild(element('small', '', (article.author || '익명') + (easyPanelCount(article) ? ' / 쉽게 보기 ' + easyPanelCount(article) + '컷' : '')));
       row.appendChild(label); var number = element('span', 'qm-toc-number', '000–000'); number.dataset.articleId = article.id; row.appendChild(number);
@@ -950,7 +987,8 @@
     page.inner.appendChild(element('h3', '', 'AI 사용 원칙'));
     var list = element('ul'); state.cover.principles.forEach(function (rule) { list.appendChild(element('li', '', rule)); }); page.inner.appendChild(list);
     if (state.cover.date) page.inner.appendChild(element('p', '', state.cover.date));
-    page.inner.appendChild(element('p', 'qm-credit', '이 잡지는 마주온 에이전트 「질문을 학교 잡지로!」와 함께 만들었습니다.'));
+    // 맺음말은 표지 글에 적었을 때만 넣는다(1.2.0, 기본 문장 없음).
+    if (state.cover.closing) page.inner.appendChild(element('p', 'qm-credit', state.cover.closing));
   }
   function scalePages() {
     if (!stage) return;
@@ -973,20 +1011,21 @@
     await state.fontStyles;
     await loadKatex();
     if (document.fonts) {
-      var glyphs = '질문 잡지 이번 호 질문 쉽게 보기 ①②③④ 차례 이어서 계속 기자의 말 출처 취재 노트 독자 질문함 메모 질문을 모은 사람들 사람과 사회의 물음표 몸과 자연의 물음표 그 밖의 질문 AI 사용 원칙 이 잡지는 마주온 에이전트 질문을 학교 잡지로 함께 만들었습니다. 글 그림 AI 생성 익명 제목 없는 기사 기자가 남긴 질문 여러분의 생각은? 독자 질문함에 적어 주세요. 다음 호에서 함께 살펴볼 질문을 적어 주세요. 일상에서 궁금했던 일도 좋습니다. 그림 파일이나 다른 탭의 그림을 여기에 끌어다 놓으세요. 눌러서 골라도 됩니다. 그림을 불러오고 있습니다. 컷 PART 1 PART 2' + DEFAULT_RULES.join('') + state.pieces.map(function (piece) {
-        return [piece.title, piece.name, piece.section, piece.subtitle, piece.author, piece.authorNote, piece.tagline, piece.question, piece.english, piece.issue, piece.school, piece.date, piece.hero && piece.hero.caption]
+      var glyphs = '질문 잡지 이번 호 질문 쉽게 보기 ①②③④ 차례 이어서 계속 기자의 말 출처 취재 노트 독자 질문함 메모 질문을 모은 사람들 사람과 사회의 물음표 몸과 자연의 물음표 그 밖의 질문 AI 사용 원칙 글 그림 AI 생성 익명 제목 없는 기사 기자가 남긴 질문 여러분의 생각은? 독자 질문함에 적어 주세요. 다음 호에서 함께 살펴볼 질문을 적어 주세요. 일상에서 궁금했던 일도 좋습니다. 그림 파일이나 다른 탭의 그림을 여기에 끌어다 놓으세요. 눌러서 골라도 됩니다. 그림을 불러오고 있습니다. 컷 PART 1 PART 2' + DEFAULT_RULES.join('') + state.pieces.map(function (piece) {
+        return [piece.title, piece.name, piece.section, piece.subtitle, piece.author, piece.authorNote, piece.tagline, piece.question, piece.english, piece.issue, piece.school, piece.date, piece.closing, piece.hero && piece.hero.caption]
+          .concat(piece.sectionOrder || [])
           .concat(Object.keys(piece.sectionNames || {}).map(function (section) { return section + piece.sectionNames[section]; }))
           .concat((piece.blocks || []).map(function (block) { return [block.text, block.caption, block.title].filter(Boolean).join('') + (block.lines || []).map(function (line) { return line.text; }).join('') + (block.panels || []).map(function (panel) { return panel.caption; }).join(''); }))
           .concat((piece.notes || []).map(function (note) { return note.key + note.value; })).concat(piece.sources || [], piece.principles || []).filter(Boolean).join('');
       }).join('') || '질문 잡지';
       glyphs = Array.from(new Set(Array.from(glyphs))).join('');
       await Promise.all([
-        document.fonts.load('400 9.5pt "Noto Serif KR"', glyphs), document.fonts.load('700 9.5pt "Noto Serif KR"', glyphs),
-        document.fonts.load('400 16px "Pretendard Variable"', glyphs), document.fonts.load('700 29pt "Pretendard Variable"', glyphs)
+        document.fonts.load('400 9.5pt "Nanum Myeongjo"', glyphs), document.fonts.load('700 9.5pt "Nanum Myeongjo"', glyphs),
+        document.fonts.load('400 16px "Pretendard"', glyphs), document.fonts.load('700 29pt "Pretendard"', glyphs)
       ]).catch(function () {});
       await document.fonts.ready;
     }
-    var articles = orderedArticles(), explicit = state.pieces.find(function (piece) { return piece.kind === 'cover'; });
+    var explicit = state.pieces.find(function (piece) { return piece.kind === 'cover'; }), articles = orderedArticles();
     state.cover = explicit || parseCover('');
     if (!explicit && articles.length) { state.cover.question = articles[0].title; state.cover.hero = articles[0].hero; }
     state.hasCover = !!explicit || articles.length > 1;
@@ -997,13 +1036,9 @@
     else {
       if (state.hasCover) renderCover(state.cover, articles);
       if (state.pieces.length > 1) renderContents(articles);
-      var opening = articles.filter(function (a) { return a.section === '여는 글'; });
-      opening.forEach(function (article) { try { renderArticle(article, false); } catch (error) { state.failures.push(article.title + ': 기사를 그리지 못했습니다. ' + error.message); } });
-      renderAuthorNotes(articles);
-      var seen = [];
-      articles.filter(function (a) { return a.section !== '여는 글'; }).forEach(function (article) {
-        try { renderArticle(article, seen.indexOf(article.section) < 0); } catch (error) { state.failures.push(article.title + ': 기사를 그리지 못했습니다. ' + error.message); }
-        seen.push(article.section);
+      bodyPlan(articles, state.cover).forEach(function (step) {
+        if (step.notes) { renderAuthorNotes(articles); return; }
+        try { renderArticle(step.article, step.firstPart); } catch (error) { state.failures.push(step.article.title + ': 기사를 그리지 못했습니다. ' + error.message); }
       });
       if (state.hasCover) { var padding = (4 - (state.pages.length + 1) % 4) % 4; for (var n = 0; n < padding; n += 1) renderFiller(n === 0); renderBack(articles); }
     }
@@ -1019,20 +1054,39 @@
     state.queue = state.queue.catch(function () {}).then(draw);
     return state.queue;
   }
+  // 점검·자동화용(1.2.0): 도련을 켜고 끄고 다시 그린 뒤 풀린다. 화면의 「도련 3mm」 상자도 같이 바꾼다.
+  function setBleed(on) {
+    return api.ready.then(function () {
+      state.bleed = !!on;
+      if (bleedBox) bleedBox.checked = state.bleed;
+      return render();
+    });
+  }
   function audit() {
-    var result = { pages: state.pages.length, pieces: [], overflow: [], emptyFigures: 0, brokenImages: [], errors: state.failures.slice(), warnings: [] };
+    var result = { pages: state.pages.length, pieces: [], overflow: [], emptyFigures: 0, brokenImages: [], noSource: [], fillerPages: [], errors: state.failures.slice(), warnings: [] };
     state.pieces.forEach(function (piece) {
-      var numbers = state.pages.filter(function (page) { return piece.kind === 'cover' ? page.kind === 'cover' : page.piece === piece; }).map(function (page) { return Number(page.paper.dataset.page); });
-      result.pieces.push({ kind: piece.kind, title: piece.title || piece.name || '', section: piece.section || '', pages: numbers, chars: piece.kind === 'article' ? articleChars(piece) : 0, easyPanels: easyPanelCount(piece) });
+      var own = state.pages.filter(function (page) { return piece.kind === 'cover' ? page.kind === 'cover' : page.piece === piece; });
+      var numbers = own.map(function (page) { return Number(page.paper.dataset.page); });
+      // 1.2.0: 조각별 빈 그림 수. 그린 쪽이 있으면 그 쪽의 빈 그림 틀을 세고, 그리기 전(노드)에는 글의 그림 줄로 센다.
+      var empty = stage ? own.reduce(function (count, page) { return count + page.paper.querySelectorAll('.qm-figure[data-empty="true"]').length; }, 0)
+        : pieceFigures(piece).filter(function (entry) { return !safeImageURL(entry.model.src); }).length;
+      result.pieces.push({ kind: piece.kind, title: piece.title || piece.name || '', section: piece.section || '', pages: numbers,
+        firstPage: numbers.length ? numbers[0] : null, lastPage: numbers.length ? numbers[numbers.length - 1] : null,
+        chars: piece.kind === 'article' ? articleChars(piece) : 0, easyPanels: easyPanelCount(piece),
+        emptyFigures: empty, sources: (piece.sources || []).length });
       if (piece.kind === 'article') {
         if (!piece.title) result.errors.push('제목 없는 기사가 있습니다.');
         if (!numbers.length && state.mounted) result.errors.push((piece.title || '제목 없는 기사') + ': 그리지 못한 기사입니다.');
         if (numbers.length > 3) result.warnings.push(piece.title + ': 기사가 3쪽을 넘습니다.');
-        if (!piece.sources.length && (piece.section === '사회과학' || piece.section === '자연과학')) result.warnings.push((piece.title || '제목 없는 기사') + ': 출처가 없습니다.');
+        if (!piece.sources.length && (piece.section === '사회과학' || piece.section === '자연과학')) {
+          result.noSource.push(piece.title || '제목 없는 기사'); result.warnings.push((piece.title || '제목 없는 기사') + ': 출처가 없습니다.');
+        }
         easyGroups(piece).forEach(function (group) { if (group.panels.length < 2 || group.panels.length > 4) result.warnings.push((piece.title || '제목 없는 기사') + ': 쉽게 보기 그림은 2~4컷으로 넣어 주세요. 현재 ' + group.panels.length + '컷입니다.'); });
       }
     });
     state.pages.forEach(function (page) {
+      // 1.2.0: 4의 배수를 맞추려고 넣은 채움 쪽(독자 질문함, 메모).
+      if (page.kind === 'questions' || page.kind === 'memo') result.fillerPages.push({ page: Number(page.paper.dataset.page), kind: page.kind, name: page.kind === 'questions' ? '독자 질문함' : '메모' });
       if (['questions', 'memo', 'back'].indexOf(page.kind) < 0 && !page.questionCard && fillRatio(page, false) < .15) {
         result.warnings.push(page.paper.dataset.page + '쪽: 거의 빈 쪽입니다.');
       }
@@ -1159,8 +1213,11 @@
       var cover = ['잡지: ' + piece.name, '영문: ' + piece.english, '호: ' + piece.issue, '학교: ' + piece.school, '문구: ' + piece.tagline];
       if (piece.hero) cover.push(picture(piece.hero));
       cover.push('대표 질문: ' + piece.question, '색: ' + piece.color);
+      if (piece.sectionOrder && piece.sectionOrder.length) cover.push('꼭지 차례: ' + piece.sectionOrder.join(', '));
       Object.keys(piece.sectionNames).forEach(function (section) { cover.push('꼭지 이름: ' + section + ' = ' + piece.sectionNames[section]); });
-      cover.push('만든 날: ' + piece.date, 'AI 원칙:'); piece.principles.forEach(function (rule) { cover.push('- ' + rule); }); return cover.join('\n');
+      cover.push('만든 날: ' + piece.date);
+      if (piece.closing) cover.push('맺음말: ' + piece.closing);
+      cover.push('AI 원칙:'); piece.principles.forEach(function (rule) { cover.push('- ' + rule); }); return cover.join('\n');
     }
     var lines = ['꼭지: ' + piece.section, '제목: ' + piece.title, '부제: ' + piece.subtitle, '기자: ' + piece.author];
     if (piece.hero) lines.push(picture(piece.hero));
@@ -1274,7 +1331,7 @@
       tools.appendChild(button('잡지 파일로 저장', saveMagazine));
       tools.appendChild(button('AI에게 보낼 말 복사', copyForAI));
       tools.appendChild(button('인쇄', function () { state.queue.then(function () { window.print(); }); }));
-      var label = element('label', 'qm-bleed'), checkbox = element('input'); checkbox.type = 'checkbox'; checkbox.checked = state.bleed;
+      var label = element('label', 'qm-bleed'), checkbox = element('input'); checkbox.type = 'checkbox'; checkbox.checked = state.bleed; bleedBox = checkbox;
       checkbox.addEventListener('change', function () { state.bleed = checkbox.checked; render(); }); label.appendChild(checkbox); label.appendChild(document.createTextNode('도련 3mm')); tools.appendChild(label);
       toolbar.appendChild(element('p', 'qm-hint', '인쇄 창에서 용지 A4, 여백 없음, 배경 그래픽 켜기'));
       status = element('p', 'qm-status', '쪽을 나누고 있습니다.'); status.setAttribute('role', 'status'); toolbar.appendChild(status);
