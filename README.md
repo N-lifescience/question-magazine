@@ -7,12 +7,12 @@
 | 무엇 | 어디 | 누구에게 |
 |---|---|---|
 | 「질문 잡지 만들기」 스킬 | [`skill/question-magazine/`](skill/question-magazine/SKILL.md) | Claude, Codex 같은 AI 도구에 올려 16주 단계마다 공지, 학생용 프롬프트, 검사표, 조판을 맡기려는 선생님 |
-| 교사용 수첩(PDF) | Releases | AI 도구 없이 주마다 펴서 따라 하려는 선생님 |
+| 교사용 수첩(PDF) | [최신 릴리스](https://github.com/N-lifescience/question-magazine/releases/latest)의 `question-magazine-handbook.pdf` | AI 도구 없이 주마다 펴서 따라 하려는 선생님 |
 | 잡지 렌더러 `magazine.js` | 이 문서 아래 | 기사 글을 A4 잡지 쪽으로 펼치려는 사람 |
 
 스킬이 지키는 원칙은 넷입니다. 제목은 질문으로 쓴다. 문단의 첫 문장은 학생이 직접 쓴다. ★ 문단(내가 겪은 일, 내 경험 다시 보기, 남은 궁금증)은 AI 없이 쓴다. AI가 알려 준 사실은 학생이 출처를 열어 확인한다.
 
-받는 법과 올리는 법은 [handbook/install.md](handbook/install.md)에 있습니다. 수첩은 `python3 handbook/build.py`로 다시 만들고, 스킬 묶음은 `sh tools/package-skill.sh`로 만듭니다.
+스킬 묶음 `question-magazine-skill.zip`도 [최신 릴리스](https://github.com/N-lifescience/question-magazine/releases/latest)에 있습니다. 받는 법과 올리는 법은 [handbook/install.md](handbook/install.md)에 있습니다. 수첩은 `python3 handbook/build.py`로 다시 만들고, 스킬 묶음은 `sh tools/package-skill.sh`로 만듭니다.
 
 ## 잡지 렌더러 magazine.js
 

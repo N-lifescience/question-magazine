@@ -3,7 +3,7 @@
 「질문 잡지 만들기」 스킬과 이 수첩은 아래 공개 저장소에 있습니다. 누구나 내려받아 학교에 맞게 고쳐 쓸 수 있습니다(MIT 라이선스).
 
 - 저장소: https://github.com/N-lifescience/question-magazine
-- 스킬 묶음: 저장소의 Releases에서 `question-magazine-skill.zip`을 내려받습니다.
+- 스킬 묶음과 이 수첩: https://github.com/N-lifescience/question-magazine/releases/latest 에서 `question-magazine-skill.zip`과 `question-magazine-handbook.pdf`를 내려받습니다.
 
 ## AI 도구에 올리기
 
